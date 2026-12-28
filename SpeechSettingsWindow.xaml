@@ -1,0 +1,51 @@
+<Window x:Class="PaDonsToDoList.SpeechSettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Speech Settings" Width="470" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <StackPanel Margin="18">
+        <Label Target="{Binding ElementName=VoicePicker}" Content="_Voice"/>
+        <ComboBox x:Name="VoicePicker" DisplayMemberPath="Name" MinHeight="30"
+                  AutomationProperties.Name="SAPI voice"/>
+        <TextBlock x:Name="VoiceNotice" TextWrapping="Wrap" Margin="0,5,0,0"
+                   Visibility="Collapsed"/>
+        <Grid Margin="0,14,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <Label Target="{Binding ElementName=RateSlider}" Content="_Rate"/>
+            <TextBlock Grid.Column="1" VerticalAlignment="Center"
+                       Text="{Binding ElementName=RateSlider, Path=Value, StringFormat={}{0:0}}"/>
+        </Grid>
+        <Slider x:Name="RateSlider" Minimum="-10" Maximum="10" TickFrequency="1"
+                SmallChange="1" LargeChange="2" IsSnapToTickEnabled="True"
+                AutomationProperties.Name="Speech rate"/>
+        <Grid>
+            <TextBlock Text="Slower" HorizontalAlignment="Left"/>
+            <TextBlock Text="Faster" HorizontalAlignment="Right"/>
+        </Grid>
+        <Grid Margin="0,14,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <Label Target="{Binding ElementName=VolumeSlider}" Content="V_olume"/>
+            <TextBlock Grid.Column="1" VerticalAlignment="Center"
+                       Text="{Binding ElementName=VolumeSlider, Path=Value, StringFormat={}{0:0}%}"/>
+        </Grid>
+        <Slider x:Name="VolumeSlider" Minimum="0" Maximum="100" TickFrequency="1"
+                SmallChange="1" LargeChange="10" IsSnapToTickEnabled="True"
+                AutomationProperties.Name="Speech volume"/>
+        <Grid>
+            <TextBlock Text="Quiet" HorizontalAlignment="Left"/>
+            <TextBlock Text="Loud" HorizontalAlignment="Right"/>
+        </Grid>
+        <WrapPanel Margin="0,15,0,0">
+            <Button Content="_Preview" Click="Preview_Click" Padding="15,5" Margin="0,0,8,0"/>
+            <Button Content="_Stop" Click="Stop_Click" Padding="15,5" Margin="0,0,8,0"/>
+            <Button Content="_Reset" Click="Reset_Click" Padding="15,5"/>
+        </WrapPanel>
+        <TextBlock x:Name="PreviewStatus" Margin="0,8,0,0" TextWrapping="Wrap"/>
+        <CheckBox x:Name="ReadMenuCheck" Content="Read spelling menu options" Margin="0,12,0,0"/>
+        <Separator Margin="0,12,0,10"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button Content="OK" Click="OK_Click" IsDefault="True" MinWidth="85" Padding="10,5"/>
+            <Button Content="Cancel" IsCancel="True" MinWidth="85" Padding="10,5" Margin="8,0,0,0"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

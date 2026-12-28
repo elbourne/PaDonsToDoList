@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <AssemblyName>PaDonsToDoList</AssemblyName>
+    <RootNamespace>PaDonsToDoList</RootNamespace>
+    <Version>0.0.3</Version>
+    <Description>A simple keyboard-first to-do list for Windows.</Description>
+  </PropertyGroup>
+</Project>
