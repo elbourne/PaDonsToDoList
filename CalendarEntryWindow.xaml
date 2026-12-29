@@ -1,0 +1,38 @@
+<Window x:Class="PaDonsToDoList.CalendarEntryWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Calendar entry" Width="430" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Language="en-US">
+    <StackPanel Margin="16">
+        <Label Content="_Description" Target="{Binding ElementName=DescriptionBox}"/>
+        <TextBox x:Name="DescriptionBox" Padding="6" MinHeight="32" SpellCheck.IsEnabled="True"
+                 AutomationProperties.Name="Calendar entry description"/>
+        <Label Content="_Type" Target="{Binding ElementName=TypeBox}" Margin="0,8,0,0"/>
+        <ComboBox x:Name="TypeBox" SelectedIndex="0" SelectionChanged="Type_Changed"
+                  AutomationProperties.Name="Event or task">
+            <ComboBoxItem Content="Event"/>
+            <ComboBoxItem Content="Task"/>
+        </ComboBox>
+        <TextBlock x:Name="TypeHint" Margin="0,4,0,0" TextWrapping="Wrap"/>
+        <Grid Margin="0,8,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <StackPanel>
+                <Label Content="_Start date" Target="{Binding ElementName=StartDateBox}"/>
+                <DatePicker x:Name="StartDateBox" SelectedDateChanged="StartDate_Changed" AutomationProperties.Name="Start date"/>
+            </StackPanel>
+            <StackPanel Grid.Column="2">
+                <Label Content="_End date" Target="{Binding ElementName=EndDateBox}"/>
+                <DatePicker x:Name="EndDateBox" AutomationProperties.Name="End date"/>
+            </StackPanel>
+        </Grid>
+        <Label Content="T_ime (optional)" Target="{Binding ElementName=TimeBox}" Margin="0,8,0,0"/>
+        <TextBox x:Name="TimeBox" Padding="5" AutomationProperties.Name="Optional time"/>
+        <TextBlock Text="For example, 2:30 PM. Leave blank for all day." Margin="0,3,0,0" TextWrapping="Wrap"/>
+        <TextBlock x:Name="ErrorText" Foreground="DarkRed" Margin="0,8,0,0" TextWrapping="Wrap"
+                   AutomationProperties.LiveSetting="Assertive"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+            <Button Content="Save" IsDefault="True" Click="Save_Click" MinWidth="80" Padding="10,5"/>
+            <Button Content="Cancel" IsCancel="True" MinWidth="80" Padding="10,5" Margin="8,0,0,0"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

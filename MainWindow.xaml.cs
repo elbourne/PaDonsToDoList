@@ -19,13 +19,14 @@ public partial class MainWindow : Window
     private readonly Stack<Snapshot> undo = new();
     private readonly Speech speech = new();
     private readonly DispatcherTimer rollover = new() { Interval = TimeSpan.FromSeconds(20) };
+    private readonly DispatcherTimer clock = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly string? recoveryNotice;
     private bool initialized, quiet, dirty, dragging;
     private Point dragStart;
     private TaskItem? dragItem;
     private string lastEntry = "";
     private bool suppressEcho;
-    private record Snapshot(TaskItem[] Tasks, CompletedTask[] History, TaskBucket Bucket, Guid? Selected);
+    private record Snapshot(TaskItem[] Tasks, CompletedTask[] History, CalendarEntry[] CalendarEntries, TaskBucket Bucket, Guid? Selected);
     private TaskBucket Bucket => (TaskBucket)Math.Clamp(Buckets.SelectedIndex, 0, 2);
     private ListBox ActiveList => GetList(Bucket);
     private ObservableCollection<TaskItem> Tasks => lists[(int)Bucket];
@@ -63,18 +64,29 @@ public partial class MainWindow : Window
         }
         if (data.Maximized) WindowState = WindowState.Maximized;
         initialized = true;
+        ApplyCalendarVisibility(data.CalendarVisible);
         UpdateCount();
     }
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
-        ArchiveOldCompletions();
+        ProcessCalendarDay();
         Select(0, true);
         if (recoveryNotice is not null)
             MessageBox.Show(this, recoveryNotice, Title, MessageBoxButton.OK, MessageBoxImage.Information);
         Save(); // also persists legacy migration
-        rollover.Tick += (_, _) => ArchiveOldCompletions();
+        rollover.Tick += (_, _) => ProcessCalendarDay();
         rollover.Start();
+        UpdateClock();
+        clock.Tick += (_, _) => UpdateClock();
+        clock.Start();
+    }
+
+    private void UpdateClock()
+    {
+        DateTime now = DateTime.Now;
+        ClockTime.Text = now.ToString("h:mm:ss tt", System.Globalization.CultureInfo.CurrentCulture);
+        ClockDate.Text = now.ToString("dddd, MMMM d, yyyy", System.Globalization.CultureInfo.CurrentCulture);
     }
 
     private void ArchiveOldCompletions()
@@ -89,7 +101,7 @@ public partial class MainWindow : Window
         {
             foreach (var item in expired.OrderBy(t => t.CompletedAt))
             {
-                data.History.Insert(0, new CompletedTask(item.Text, item.CompletedAt!.Value, item.Bucket));
+                data.History.Insert(0, new CompletedTask(item.Text, item.CompletedAt!.Value, item.Bucket, item.CalendarId));
                 GetTasks(item.Bucket).Remove(item);
             }
             undo.Clear(); // do not resurrect expired completed rows after midnight
@@ -101,7 +113,9 @@ public partial class MainWindow : Window
 
     private void UpdateCount()
     {
-        CountText.Text = $"{Tasks.Count(t => !t.IsCompleted)} remaining · {Tasks.Count(t => t.IsCompleted)} completed";
+        int events = Tasks.Count(t => t.IsEvent);
+        CountText.Text = $"{Tasks.Count(t => !t.IsCompleted && !t.IsEvent)} remaining · {Tasks.Count(t => t.IsCompleted)} completed" +
+            (events > 0 ? $" · {events} {(events == 1 ? "event" : "events")}" : "");
     }
 
     private void Select(int index, bool focus = false)
@@ -142,14 +156,15 @@ public partial class MainWindow : Window
             undo.Clear();
             foreach (var old in recent) undo.Push(old);
         }
-        undo.Push(new Snapshot(lists.SelectMany(l => l).ToArray(), data.History.ToArray(), Bucket, Selected?.Id));
+        undo.Push(new Snapshot(lists.SelectMany(l => l).Where(t => !t.IsEvent).ToArray(),
+            data.History.ToArray(), data.CalendarEntries.ToArray(), Bucket, Selected?.Id));
     }
-    private void Change() { dirty = true; UpdateCount(); Save(); }
+    private void Change() { dirty = true; UpdateCount(); RefreshCalendarDisplay(); Save(); }
     private bool Save(bool showError = false)
     {
         try
         {
-            data.Items = lists.SelectMany(l => l).ToList();
+            data.Items = lists.SelectMany(l => l).Where(t => !t.IsEvent).ToList();
             data.FontSize = ActiveList.FontSize;
             data.SelectedBucket = Bucket;
             var bounds = RestoreBounds;
@@ -174,6 +189,22 @@ public partial class MainWindow : Window
         }
     }
     private static int PendingCount(ObservableCollection<TaskItem> list) => list.Count(t => !t.IsCompleted);
+    private static bool IsPriorityTask(TaskItem item) =>
+        item.Bucket == TaskBucket.Today && !item.IsEvent && !item.IsCompleted && item.CalendarId.HasValue;
+
+    private static int PriorityEnd(ObservableCollection<TaskItem> list) =>
+        list.Count(t => t.IsEvent || IsPriorityTask(t));
+
+    private static void InsertPendingTask(ObservableCollection<TaskItem> list, TaskItem item)
+    {
+        list.Insert(IsPriorityTask(item) ? PriorityEnd(list) : PendingCount(list), item);
+    }
+
+    private static int FirstMovableIndex(ObservableCollection<TaskItem> list, TaskItem item) =>
+        IsPriorityTask(item) ? list.Count(t => t.IsEvent) : PriorityEnd(list);
+
+    private static int LastMovableIndex(ObservableCollection<TaskItem> list, TaskItem item) =>
+        IsPriorityTask(item) ? PriorityEnd(list) - 1 : PendingCount(list) - 1;
 
     private void AddLines(string value, bool fromEntry)
     {
@@ -203,6 +234,8 @@ public partial class MainWindow : Window
     {
         var task = Selected;
         if (task is null) return;
+        if (task.CalendarId is { } calendarId && data.CalendarEntries.Any(c => c.Id == calendarId))
+        { EditCalendarEntry(calendarId); return; }
         var editor = new TextBox { Text = task.Text, FontSize = ActiveList.FontSize, TextWrapping = TextWrapping.Wrap,
             AcceptsReturn = false, MinHeight = 75, Padding = new Thickness(6), VerticalContentAlignment = VerticalAlignment.Center };
         SpellCheck.SetIsEnabled(editor, true);
@@ -236,17 +269,17 @@ public partial class MainWindow : Window
     private void MoveTask(int delta)
     {
         var item = Selected;
-        if (item is null || item.IsCompleted) return;
+        if (item is null || item.IsCompleted || item.IsEvent) return;
         int index = Tasks.IndexOf(item), target = index + delta;
-        if (target < 0 || target >= PendingCount(Tasks)) return;
+        if (target < FirstMovableIndex(Tasks, item) || target > LastMovableIndex(Tasks, item)) return;
         Reorder(item, target);
     }
     private void Reorder(TaskItem item, int target)
     {
         var list = GetTasks(item.Bucket);
         int old = list.IndexOf(item);
-        if (old < 0 || item.IsCompleted) return;
-        target = Math.Clamp(target, 0, PendingCount(list) - 1);
+        if (old < 0 || item.IsCompleted || item.IsEvent) return;
+        target = Math.Clamp(target, FirstMovableIndex(list, item), LastMovableIndex(list, item));
         if (old == target) return;
         Remember();
         quiet = true;
@@ -257,7 +290,7 @@ public partial class MainWindow : Window
 
     private void ToggleCompletion(TaskItem? item)
     {
-        if (item is null) return;
+        if (item is null || item.IsEvent) return;
         var list = GetTasks(item.Bucket);
         if (!list.Contains(item)) return;
         Remember();
@@ -267,7 +300,7 @@ public partial class MainWindow : Window
         {
             list.Remove(item);
             if (changed.IsCompleted) list.Add(changed);
-            else list.Insert(PendingCount(list), changed);
+            else InsertPendingTask(list, changed);
             SelectId(item.Id, true);
         }
         finally { quiet = false; }
@@ -276,7 +309,7 @@ public partial class MainWindow : Window
     }
     private void Transfer(TaskItem? item, int delta)
     {
-        if (item is null || item.IsCompleted) return;
+        if (item is null || item.IsCompleted || item.IsEvent) return;
         int index = (int)item.Bucket + delta;
         if (index < 0 || index > 2) return;
         var source = GetTasks(item.Bucket);
@@ -288,7 +321,7 @@ public partial class MainWindow : Window
         {
             int old = source.IndexOf(item);
             source.Remove(item);
-            destination.Insert(PendingCount(destination), item with { Bucket = (TaskBucket)index });
+            InsertPendingTask(destination, item with { Bucket = (TaskBucket)index });
             Select(old, true);
         }
         finally { quiet = false; }
@@ -310,6 +343,8 @@ public partial class MainWindow : Window
             foreach (var list in lists) list.Clear();
             foreach (var task in snapshot.Tasks) GetTasks(task.Bucket).Add(task);
             data.History = snapshot.History.ToList();
+            data.CalendarEntries = snapshot.CalendarEntries.ToList();
+            SyncCalendar();
             Buckets.SelectedIndex = (int)snapshot.Bucket;
             SelectId(snapshot.Selected, true);
         }
@@ -338,13 +373,13 @@ public partial class MainWindow : Window
         try { speech.Read(text, interrupt); }
         catch (Exception ex) { StatusText.Text = "Speech unavailable: " + ex.Message; }
     }
-    private void SayItem(TaskItem item) => Say((item.IsCompleted ? "Completed. " : "") + item.Text);
+    private void SayItem(TaskItem item) => Say(item.SpokenText);
     private void ReadSelected(bool continuous)
     {
         if (Tasks.Count == 0) return;
         int index = Math.Max(0, ActiveList.SelectedIndex);
         if (!continuous) SayItem(Tasks[index]);
-        else Say(string.Join(".\n", Tasks.Skip(index).Select(t => (t.IsCompleted ? "Completed. " : "") + t.Text)));
+        else Say(string.Join(".\n", Tasks.Skip(index).Select(t => t.SpokenText)));
     }
     private void StopSpeech() { try { speech.Stop(); } catch (Exception ex) { StatusText.Text = "Speech error: " + ex.Message; } }
 
@@ -442,7 +477,7 @@ public partial class MainWindow : Window
         if (RowAt(list, source)?.DataContext is not TaskItem item) return;
         if (Equals(list.SelectedItem, item) && data.ReadSelection) SayItem(item);
         dragStart = e.GetPosition(list);
-        if (!item.IsCompleted) dragItem = item;
+        if (!item.IsCompleted && !item.IsEvent) dragItem = item;
     }
     private void List_MouseMove(object sender, MouseEventArgs e)
     {
@@ -460,7 +495,7 @@ public partial class MainWindow : Window
     {
         if (!e.Data.GetDataPresent("PaDons.TaskId") || e.Data.GetData("PaDons.TaskId") is not string text ||
             !Guid.TryParse(text, out var id)) return null;
-        return Tasks.FirstOrDefault(t => t.Id == id && !t.IsCompleted);
+        return Tasks.FirstOrDefault(t => t.Id == id && !t.IsCompleted && !t.IsEvent);
     }
     private void List_DragOver(object sender, DragEventArgs e)
     {
@@ -535,8 +570,11 @@ public partial class MainWindow : Window
             var record = data.History[i];
             Remember();
             var list = GetTasks(record.Bucket);
-            var item = new TaskItem(Guid.NewGuid(), record.Text, record.Bucket);
-            list.Insert(PendingCount(list), item);
+            CalendarEntry? scheduled = record.CalendarId is { } cid && LinkedTask(cid) is null
+                ? data.CalendarEntries.FirstOrDefault(c => c.Id == cid && c.Kind == CalendarKind.Task) : null;
+            var item = new TaskItem(Guid.NewGuid(), scheduled?.Text ?? record.Text, record.Bucket,
+                null, scheduled?.Id, false, scheduled is null ? null : ScheduledDetail(scheduled));
+            InsertPendingTask(list, item);
             data.History.RemoveAt(i);
             Change(); Refresh();
         };
@@ -547,7 +585,7 @@ public partial class MainWindow : Window
         // Pause archiving while the modal history selection is open; refresh on return.
         rollover.Stop();
         try { window.Loaded += (_,_) => records.Focus(); window.ShowDialog(); }
-        finally { rollover.Start(); ArchiveOldCompletions(); }
+        finally { rollover.Start(); ProcessCalendarDay(); }
         SelectId(Selected?.Id, true);
     }
 
@@ -560,25 +598,32 @@ public partial class MainWindow : Window
         bool alt = Keyboard.Modifiers.HasFlag(ModifierKeys.Alt);
         bool entry = Entry.IsKeyboardFocusWithin;
         bool list = ActiveList.IsKeyboardFocusWithin;
+        bool calendarFocus = CalendarPane.IsKeyboardFocusWithin;
+        bool agendaFocus = CalendarAgenda.IsKeyboardFocusWithin;
+        bool shift = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
         Action? action = null;
         if (list && key == Key.Down && Keyboard.IsKeyDown(Key.NumPad0)) action = () => ReadSelected(true);
         else if (list && key == Key.NumPad0) action = () => { };
         else if (key == Key.F6) action = () => ReadSelected(false);
         else if (key == Key.F7) action = () => ReadSelected(true);
         else if (key == Key.F8) action = StopSpeech;
-        else if (key == Key.F2) action = EditTask;
-        else if (alt && key == Key.Up) action = () => MoveTask(-1);
-        else if (alt && key == Key.Down) action = () => MoveTask(1);
-        else if (alt && key == Key.Left) action = () => Transfer(Selected, -1);
-        else if (alt && key == Key.Right) action = () => Transfer(Selected, 1);
+        else if (agendaFocus && (key == Key.F2 || key == Key.Enter)) action = () => CalendarEdit_Click(this, new RoutedEventArgs());
+        else if (agendaFocus && key == Key.Delete) action = () => CalendarDelete_Click(this, new RoutedEventArgs());
+        else if (key == Key.F2 && !calendarFocus) action = EditTask;
+        else if (alt && !calendarFocus && key == Key.Up) action = () => MoveTask(-1);
+        else if (alt && !calendarFocus && key == Key.Down) action = () => MoveTask(1);
+        else if (alt && !calendarFocus && key == Key.Left) action = () => Transfer(Selected, -1);
+        else if (alt && !calendarFocus && key == Key.Right) action = () => Transfer(Selected, 1);
         else if (ctrl && key == Key.D1) action = () => SwitchTab(0);
         else if (ctrl && key == Key.D2) action = () => SwitchTab(1);
         else if (ctrl && key == Key.D3) action = () => SwitchTab(2);
+        else if (ctrl && shift && key == Key.C) action = () => CalendarToggle_Click(this, new RoutedEventArgs());
+        else if (ctrl && shift && key == Key.N) action = () => CalendarAdd_Click(this, new RoutedEventArgs());
         else if (ctrl && key == Key.N) action = FocusEntry;
         else if (ctrl && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) && key == Key.S) action = ShowSpeechSettings;
         else if (ctrl && key == Key.S) action = () => Save(true);
         else if (ctrl && key == Key.H) action = ShowHistory;
-        else if (ctrl && key == Key.Enter && !entry) action = () => ToggleCompletion(Selected);
+        else if (ctrl && key == Key.Enter && !entry && !calendarFocus) action = () => ToggleCompletion(Selected);
         else if (ctrl && key == Key.Z && !entry) action = UndoChange;
         else if (ctrl && key == Key.C && list) action = CopyTask;
         else if (ctrl && key == Key.V && list) action = PasteTasks;
@@ -593,12 +638,13 @@ public partial class MainWindow : Window
 
     private void Window_Closing(object? sender, CancelEventArgs e)
     {
+        ProcessCalendarDay();
         ArchiveOldCompletions();
         if (!Save(true) && dirty &&
             MessageBox.Show(this, "The current list could not be saved. Exit anyway?", Title,
                 MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
         { e.Cancel = true; return; }
-        rollover.Stop(); speech.Dispose();
+        rollover.Stop(); clock.Stop(); speech.Dispose();
     }
     private void New_Click(object s, RoutedEventArgs e) => FocusEntry();
     private void Add_Click(object s, RoutedEventArgs e) => AddLines(Entry.Text, true);
@@ -631,9 +677,9 @@ public partial class MainWindow : Window
         catch (Exception ex) { MessageBox.Show(this, ex.Message, Title); }
     }
     private void Help_Click(object s, RoutedEventArgs e) => MessageBox.Show(this,
-        "Enter / Ctrl+N: new task\nUp / Down: navigate and read\nF2: edit\nAlt+Up / Down: reorder\nAlt+Left / Right: move to earlier / later list\nCtrl+1 / 2 / 3: switch tabs\nSpace / Ctrl+Enter: check or reopen\nCtrl+Z: undo\nCtrl+C / V: copy or paste tasks\nCtrl+H: history\nCtrl+S: save\nCtrl+Shift+S: speech settings\nCtrl+Plus / Minus: text size\nF6: read selected\nF7 or NumPad 0+Down: read from selection (Num Lock on)\nF8: stop speech\nEscape: return from entry to list",
+        "Enter / Ctrl+N: new task\nUp / Down: navigate and read\nF2: edit\nAlt+Up / Down: reorder\nAlt+Left / Right: move to earlier / later list\nCtrl+1 / 2 / 3: switch tabs\nSpace / Ctrl+Enter: check or reopen\nCtrl+Z: undo\nCtrl+C / V: copy or paste tasks\nCtrl+H: history\nCtrl+S: save\nCtrl+Shift+S: speech settings\nCtrl+Shift+C: show/hide calendar\nCtrl+Shift+N: add calendar entry\nCalendar arrows: navigate dates; Enter: add entry\nAgenda F2/Enter: edit; Delete: remove\nCtrl+Plus / Minus: text size\nF6: read selected\nF7 or NumPad 0+Down: read from selection (Num Lock on)\nF8: stop speech\nEscape: return from entry to list",
         "Keyboard shortcuts", MessageBoxButton.OK, MessageBoxImage.Information);
     private void About_Click(object s, RoutedEventArgs e) => MessageBox.Show(this,
-        "PaDonsToDoList 0.03\nA simple keyboard-first Windows to-do list.\nYour tasks are kept locally on your computer.",
+        "PaDonsToDoList 0.06\nA simple keyboard-first Windows to-do list.\nYour tasks are kept locally on your computer.",
         "About", MessageBoxButton.OK, MessageBoxImage.Information);
 }

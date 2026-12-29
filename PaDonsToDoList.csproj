@@ -8,7 +8,7 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <AssemblyName>PaDonsToDoList</AssemblyName>
     <RootNamespace>PaDonsToDoList</RootNamespace>
-    <Version>0.0.3</Version>
+    <Version>0.0.6</Version>
     <Description>A simple keyboard-first to-do list for Windows.</Description>
   </PropertyGroup>
 </Project>

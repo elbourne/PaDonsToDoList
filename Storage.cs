@@ -6,24 +6,39 @@ namespace PaDonsToDoList;
 
 public enum TaskBucket { Today, ThisWeek, LongTerm }
 
-public sealed record TaskItem(Guid Id, string Text, TaskBucket Bucket, DateTimeOffset? CompletedAt = null)
+public enum CalendarKind { Event, Task }
+
+public sealed record CalendarEntry(Guid Id, string Text, CalendarKind Kind, DateOnly StartDate,
+    DateOnly EndDate, TimeOnly? Time = null, bool Released = false)
+{
+    [JsonIgnore] public string TimeText => Time?.ToString("h:mm tt") ?? "All day";
+    public bool IsOn(DateOnly date) => date >= StartDate && date <= EndDate;
+    [JsonIgnore] public string Label => $"{(Kind == CalendarKind.Event ? "Event" : "Task")} · {TimeText}";
+}
+
+public sealed record TaskItem(Guid Id, string Text, TaskBucket Bucket, DateTimeOffset? CompletedAt = null,
+    Guid? CalendarId = null, bool IsEvent = false, string? CalendarDetail = null)
 {
     [JsonIgnore] public bool IsCompleted => CompletedAt.HasValue;
+    [JsonIgnore] public string SpokenText => (IsCompleted ? "Completed. " : "") +
+        (string.IsNullOrEmpty(CalendarDetail) ? "" : CalendarDetail + ". ") + Text;
 }
 
 public sealed record CompletedTask(string Text, DateTimeOffset CompletedAt,
-    TaskBucket Bucket = TaskBucket.Today);
+    TaskBucket Bucket = TaskBucket.Today, Guid? CalendarId = null);
 
 public sealed class ListData
 {
-    public int SchemaVersion { get; set; } = 2;
+    public int SchemaVersion { get; set; } = 3;
     // V0.01 stored strings in Tasks. Keep this property for migration only.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<string>? Tasks { get; set; }
     public List<TaskItem> Items { get; set; } = new();
     public List<CompletedTask> History { get; set; } = new();
+    public List<CalendarEntry> CalendarEntries { get; set; } = new();
+    public bool CalendarVisible { get; set; } = true;
     public double FontSize { get; set; } = 18;
-    public double Width { get; set; } = 680;
+    public double Width { get; set; } = 950;
     public double Height { get; set; } = 580;
     public double? Left { get; set; }
     public double? Top { get; set; }
@@ -76,7 +91,7 @@ internal static class Storage
     {
         var data = JsonSerializer.Deserialize<ListData>(File.ReadAllText(path), Options)
             ?? throw new InvalidDataException("Empty list file.");
-        if (data.SchemaVersion > 2) throw new NotSupportedException("This list was saved by a newer version.");
+        if (data.SchemaVersion > 3) throw new NotSupportedException("This list was saved by a newer version.");
         if (data.SchemaVersion == 1)
         {
             if (data.Tasks is null || data.Tasks.Any(t => t is null))
@@ -88,8 +103,18 @@ internal static class Storage
             data.Tasks = null;
             data.SchemaVersion = 2;
         }
-        if (data.SchemaVersion != 2 || data.Items is null || data.History is null ||
-            data.Items.Any(t => t is null || string.IsNullOrWhiteSpace(t.Text) || t.Id == Guid.Empty || !Enum.IsDefined(t.Bucket)) ||
+        if (data.SchemaVersion == 2)
+        {
+            string previous = Path.Combine(Folder, "list-v0.03.json");
+            if (!File.Exists(previous)) File.Copy(path, previous);
+            data.SchemaVersion = 3;
+        }
+        if (data.SchemaVersion != 3 || data.CalendarEntries is null ||
+            data.CalendarEntries.Any(c => c is null || c.Id == Guid.Empty || string.IsNullOrWhiteSpace(c.Text) ||
+                !Enum.IsDefined(c.Kind) || c.EndDate < c.StartDate ||
+                (c.Kind == CalendarKind.Task && c.EndDate != c.StartDate)) ||
+            data.CalendarEntries.Select(c => c.Id).Distinct().Count() != data.CalendarEntries.Count || data.Items is null || data.History is null ||
+            data.Items.Any(t => t is null || string.IsNullOrWhiteSpace(t.Text) || t.Id == Guid.Empty || t.IsEvent || !Enum.IsDefined(t.Bucket)) ||
             data.Items.Select(t => t.Id).Distinct().Count() != data.Items.Count ||
             data.History.Any(t => t is null || t.Text is null || !Enum.IsDefined(t.Bucket)) ||
             !Enum.IsDefined(data.SelectedBucket))
